@@ -14,7 +14,7 @@ function generateAccessToken(id) {
         "user_id": id,
         "role": "user"
     }, process.env.TOKEN_SECRET, {
-        "expiresIn":"3w"
+        "expiresIn": "3w"
     })
 }
 
@@ -27,15 +27,15 @@ function verifyToken(req, res, next) {
     // extract out the token from the Authorization
     const authHeader = req.headers['authorization'];
     if (authHeader) {
-         const token = authHeader.split(" ")[1];
+        const token = authHeader.split(" ")[1];
 
         if (token) {
 
             // verify the token's claims and expiry matches the signature
-            jwt.verify(token, process.env.TOKEN_SECRET, function(err,claims){
+            jwt.verify(token, process.env.TOKEN_SECRET, function (err, claims) {
                 if (err) {
                     res.status(400).json({
-                        "message":"Token invalid or expired"
+                        "message": "Token invalid or expired"
                     })
                 } else {
                     // save in the request the logged in user's information
@@ -46,18 +46,18 @@ function verifyToken(req, res, next) {
 
         } else {
             res.status(400).json({
-                'message':"Token not found"
+                'message': "Token not found"
             })
         }
 
     } else {
         res.status(400).json({
-            'message':"Authroization headers not found"
+            'message': "Authroization headers not found"
         })
     }
-   
 
-   
+
+
 }
 
 const app = express();
@@ -122,7 +122,7 @@ async function main() {
         })
     })
 
-    app.post("/api/recipes", async function (req, res) {
+    app.post("/api/recipes", [verifyToken], async function (req, res) {
         // get the new recipe from the request's body
         const newRecipe = req.body;
 
@@ -141,6 +141,8 @@ async function main() {
         newRecipe.cuisine = cuisine;
         newRecipe.tags = tags;
 
+        newRecipe.user_id = new ObjectId(req.user.user_id);
+
         const response = await db.collection("recipes").insertOne(newRecipe);
         res.json({
             message: "Successfully created recipe",
@@ -148,22 +150,41 @@ async function main() {
         })
     })
 
-    app.delete("/api/recipes/:recipeId", async function (req, res) {
+    app.delete("/api/recipes/:recipeId", [verifyToken], async function (req, res) {
         const recipeId = req.params.recipeId;
 
-        // delete one document which _id is the same ObjectId(<given id>)
-        const result = await db.collection("recipes").deleteOne({
-            _id: new ObjectId(recipeId)
+        // find the recipe by its id and the user_id
+        const recipe = await db.collection("recipes").findOne({
+            user_id: new ObjectId(req.user.user_id),
+            _id: new ObjectId(req.params.recipeId)
         });
-        res.json({
-            "message": "The recipe has been deleted"
-        })
+
+        if (recipe) {
+            // delete one document which _id is the same ObjectId(<given id>)
+            const result = await db.collection("recipes").deleteOne({
+                _id: new ObjectId(recipeId)
+            });
+            res.json({
+                "message": "The recipe has been deleted"
+            })
+        } else {
+            res.status(400).json({
+                "message":"Recipe not found, or you do not owe the recipe"
+            })
+        }
+
+
     })
 
     // PATCH or PUT
-    app.put("/api/recipes/:recipeId", async function (req, res) {
+    app.put("/api/recipes/:recipeId", [verifyToken], async function (req, res) {
         // get the new recipe from the request's body
         const newRecipe = req.body;
+
+        const recipe = await db.collection("recipes").findOne({
+            "_id": new ObjectId(req.params.recipeId),
+            "user_id": req.user.user_id
+        })
 
         // find the cuisine and assoicate the recipe with the cuisine
         const cuisine = await db.collection("cuisines").findOne({
@@ -227,7 +248,7 @@ async function main() {
                 // create and send back the JWT
                 res.json({
                     "token": token,
-                    "message":"Login is successful"
+                    "message": "Login is successful"
                 })
             } else {
                 res.status(401).json({
@@ -241,13 +262,13 @@ async function main() {
             })
         }
 
-    
+
     })
 
 
-    app.get('/api/me', [verifyToken], async function(req,res){
+    app.get('/api/me', [verifyToken], async function (req, res) {
         const user = await db.collection("users").findOne({
-            _id : new ObjectId(req.user.user_id)
+            _id: new ObjectId(req.user.user_id)
         });
         delete user.password;
         res.json({
