@@ -5,6 +5,7 @@ const { ObjectId } = require('mongodb');
 const bcrypt = require('bcrypt');
 require('dotenv').config();
 const jwt = require('jsonwebtoken');
+const { generateRecipe } = require('./gemini');
 
 function generateAccessToken(id) {
     // arg 1: the claims, or the payload
@@ -14,7 +15,7 @@ function generateAccessToken(id) {
         "user_id": id,
         "role": "user"
     }, process.env.TOKEN_SECRET, {
-        "expiresIn":"3w"
+        "expiresIn": "3w"
     })
 }
 
@@ -27,15 +28,15 @@ function verifyToken(req, res, next) {
     // extract out the token from the Authorization
     const authHeader = req.headers['authorization'];
     if (authHeader) {
-         const token = authHeader.split(" ")[1];
+        const token = authHeader.split(" ")[1];
 
         if (token) {
 
             // verify the token's claims and expiry matches the signature
-            jwt.verify(token, process.env.TOKEN_SECRET, function(err,claims){
+            jwt.verify(token, process.env.TOKEN_SECRET, function (err, claims) {
                 if (err) {
                     res.status(400).json({
-                        "message":"Token invalid or expired"
+                        "message": "Token invalid or expired"
                     })
                 } else {
                     // save in the request the logged in user's information
@@ -46,18 +47,18 @@ function verifyToken(req, res, next) {
 
         } else {
             res.status(400).json({
-                'message':"Token not found"
+                'message': "Token not found"
             })
         }
 
     } else {
         res.status(400).json({
-            'message':"Authroization headers not found"
+            'message': "Authroization headers not found"
         })
     }
-   
 
-   
+
+
 }
 
 const app = express();
@@ -227,7 +228,7 @@ async function main() {
                 // create and send back the JWT
                 res.json({
                     "token": token,
-                    "message":"Login is successful"
+                    "message": "Login is successful"
                 })
             } else {
                 res.status(401).json({
@@ -241,19 +242,64 @@ async function main() {
             })
         }
 
-    
+
     })
 
 
-    app.get('/api/me', [verifyToken], async function(req,res){
+    app.get('/api/me', [verifyToken], async function (req, res) {
         const user = await db.collection("users").findOne({
-            _id : new ObjectId(req.user.user_id)
+            _id: new ObjectId(req.user.user_id)
         });
         delete user.password;
         res.json({
             "user": user
         })
+    });
+
+    app.post('/api/ai/recipes', async function (req, res) {
+
+        const allCuisines = await db.collection('cuisines').find().toArray();
+        const allTags = await db.collection('tags').find().toArray();
+        const recipe = await generateRecipe(
+            req.body.recipeText,
+            allCuisines,
+            allTags
+        );
+
+        // check if the recipe's cuisine is valid
+        const cuisine = await db.collection('cuisines').findOne({
+            _id: new ObjectId(recipe.cuisine._id.$oid),
+            name: recipe.cuisine.name
+        })
+
+        if (!cuisine) {
+            return res.status(500).json({
+                "error": `${recipe.cuisine.name} is chosen by the AI but is not in the system`
+            })
+        }
+
+        for (let tag of recipe.tags) {
+            const tagDoc = await db.collection('tags').findOne({
+                _id: new ObjectId(tag._id.$oid),
+                name: tag.name
+            });
+
+            // if the tag document is not found
+            if (!tagDoc) {
+                return res.status(500).json({
+                    "message": `${tag.name} is chosen by the AI but is not in the system`
+                })
+            }
+        }
+
+        const result = await db.collection("recipes").insertOne(recipe);
+
+        res.json({ 
+            'message':'New recipe inserted from natural text by AI',
+            'recipeId': result.insertedId
+         });
     })
+
 
 }
 main();
