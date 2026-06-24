@@ -134,7 +134,7 @@ async function generateRecipe(recipeText, avaliableCuisines, availableTags) {
         contents: prompt,
         config: {
             // force Gemini to return a JSON structure
-            responseMimeType:"application/json",
+            responseMimeType: "application/json",
             responseJsonSchema: schema
         }
     })
@@ -144,7 +144,82 @@ async function generateRecipe(recipeText, avaliableCuisines, availableTags) {
 
 }
 
+async function generateSearchParameters(searchQuery, availableCuisines, availableTags, availableIngredients) {
+    const schema = {
+        "type": "object",
+        "properties": {
+            "name": {
+                "type": "string",
+                "description": "Recipe name to search for (case-insensitive partial match)",
+                "examples": ["chicken soup", "pasta"]
+            },
+            "cuisine": {
+                "type": "string",
+                "description": "Cuisine type to search for (case-insensitive partial match on cuisine.name)",
+                "examples": ["italian", "mexican", "asian"]
+            },
+            "tags": {
+                "type": "string",
+                "description": "Comma-separated list of tags to filter recipes (must match at least one tag exactly)",
+                "pattern": "^[^,]+(,[^,]+)*$",
+                "examples": ["easy,spicy", "quick,healthy", "gluten-free"]
+            },
+            "ingredients": {
+                "type": "string",
+                "description": "Comma-separated list of ingredients to filter recipes (case-insensitive partial match on each ingredient)",
+                "pattern": "^[^,]+(,[^,]+)*$",
+                "examples": ["chicken,flour,eggs", "tomato,cheese", "ginger,garlic"]
+            }
+        },
+        "additionalProperties": false,
+        "minProperties": 1,
+    }
+
+    const prompt = `
+        You are a natural query converter. Convert the user's query to the following JSON schema.
+
+        Schema: ${JSON.stringify(schema)}
+
+        Use the name of the following tags, cuisines and ingredients
+        Available Cuisines: ${availableCuisines}
+        Available Tags: ${availableTags}
+        Available Ingredients: ${availableIngredients}
+
+        You must include cuisines and tags whenever possible and you must infer the closest match to cuisines and tags as much as possible from the natural language search. For cuisines, it's ok to use a more regional cuisine if a more specific one is not available
+        Rules:
+         - Use association if possible.
+        - If the query mentions a cuisine, infer the cuisine or the closest match from the available cuisines list.
+        - If the query mentions an ingredient, infer the ingredient or the closest match from the available ingredients list.
+        - If the query mentions a tag, infer the tag or the closest match from the available tags list.
+        - Infer cuisines and ingredients from tags
+        - Infer tags from cuisines and ingredients
+        - only return JSON, no explanation and no code fence
+        - as much as possible, generate name, tags, ingredients and cuisines
+        - if a regional cuisine is not available, subsitute for a more general one
+        - if a general cuisine is not available, subsitute for a more local one
+
+        User Query: ${searchQuery}
+    `
+
+    const aiResponse = await ai.models.generateContent({
+        model: MODEL,
+        contents: prompt,
+        config: {
+            // force a structured response
+            responseMimeType:"application/json",
+            responseJsonSchema: schema
+        }
+
+    })
+
+    const searchParams = JSON.parse(aiResponse.text);
+    return searchParams;
+
+}
+
+
+
 // share with other JavaScript files
 module.exports = {
-    ai, MODEL, generateRecipe
+    ai, MODEL, generateRecipe, generateSearchParameters
 }

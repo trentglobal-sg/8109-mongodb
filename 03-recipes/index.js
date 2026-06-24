@@ -5,7 +5,7 @@ const { ObjectId } = require('mongodb');
 const bcrypt = require('bcrypt');
 require('dotenv').config();
 const jwt = require('jsonwebtoken');
-const { generateRecipe } = require('./gemini');
+const { generateRecipe, generateSearchParameters } = require('./gemini');
 
 function generateAccessToken(id) {
     // arg 1: the claims, or the payload
@@ -76,6 +76,9 @@ async function main() {
     // the req.query can contain following parameters:
     // name: string pattern for the name
     // tags: a comma delimited string list, eg. "easy,spicy"
+    // cuisines: search by cuisine
+    // ingredients search a comma delimited list
+    // ?name=chicken&cuisine=Chinese&ingredients=chicken&tags=easy
     app.get("/api/recipes", async function (req, res) {
 
         const criteria = {};
@@ -294,12 +297,69 @@ async function main() {
 
         const result = await db.collection("recipes").insertOne(recipe);
 
-        res.json({ 
-            'message':'New recipe inserted from natural text by AI',
+        res.json({
+            'message': 'New recipe inserted from natural text by AI',
             'recipeId': result.insertedId
-         });
+        });
     })
 
+    app.get('/api/ai/recipes', async function (req, res) {
+        const allCuisines = await db.collection('cuisines').find().toArray();
+        const allTags = await db.collection('tags').find().toArray();
+        const allIngredients = await db.collection('recipes').distinct('ingredient.name')
+        const searchParams = await generateSearchParameters(
+            req.query.searchQuery,
+            allCuisines,
+            allTags,
+            allIngredients
+        );
+
+        console.log(searchParams)
+
+        const criteria = {};
+
+        if (searchParams.name) {
+            criteria.name = {
+                $regex: searchParams.name,
+                $options: "i"
+            }
+        }
+
+        if (searchParams.cuisine) {
+            criteria["cuisine.name"] = {
+                $regex: searchParams.cuisine,
+                $options: "i"
+            }
+        }
+
+        if (searchParams.tags) {
+            // "easy,spicy".split(",") = ["easy", "spicy"];
+            const wantedTags = searchParams.tags.split(",");
+            criteria['tags.name'] = {
+                "$in": wantedTags
+            }
+        }
+
+        // we'll expect req.query.ingredients to be a comma delimited strings
+        // "chicken,flour,eggs".split(",") = ["chicken","flour","eggs"]
+        if (searchParams.ingredients) {
+            const ingredientArray = searchParams.ingredients.split(",")
+            const regexArray = [];
+
+            for (let ingredient of ingredientArray) {
+                regexArray.push(new RegExp(ingredient, "i"));
+            }
+
+            criteria["ingredients.name"] = {
+                $in: regexArray
+            }
+        }
+
+        const recipes = await db.collection("recipes").find(criteria).toArray();
+        res.json({
+            recipes: recipes
+        })
+    })
 
 }
 main();
